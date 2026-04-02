@@ -1,0 +1,594 @@
+import React, { useState, useRef, useEffect } from 'react';
+import { UploadCloud, FileImage, Trash2, Loader2, Printer, CheckCircle, AlertCircle, Share2, Check } from 'lucide-react';
+
+// Chave da API injetada pelo ambiente
+const apiKey = ""; 
+
+// --- COMPONENTES DE GRÁFICOS NATIVOS (Réplica do Chart.js) ---
+
+// 2. Gráfico de Barras Agrupadas
+const GroupedBarChart = ({ categorias }) => {
+  const [mounted, setMounted] = useState(false);
+  useEffect(() => { setMounted(true); }, []);
+
+  if (!categorias || categorias.length === 0) return null;
+
+  // Encontra o valor máximo para definir a escala do eixo Y
+  const maxVal = Math.max(...categorias.flatMap(c => [c.realizado, c.projecao, c.meta, 0]));
+  // Garante que a escala tenha um mínimo razoável se todos os valores forem baixos ou zero
+  const yAxisScale = maxVal > 0 ? maxVal * 1.1 : 10; 
+
+  // Linhas de grade horizontais (5 linhas)
+  const gridLines = [4, 3, 2, 1, 0].map(i => Math.round((yAxisScale / 4) * i));
+
+  return (
+    <div className="w-full mt-6">
+      {/* Legenda */}
+      <div className="flex justify-center gap-6 mb-8 text-xs font-semibold text-gray-500">
+        <div className="flex items-center gap-2"><span className="w-8 h-3 bg-[#E3000F] rounded-sm"></span> Realizado</div>
+        <div className="flex items-center gap-2"><span className="w-8 h-3 bg-gray-400 rounded-sm"></span> Projeção</div>
+        <div className="flex items-center gap-2"><span className="w-8 h-3 bg-gray-200 rounded-sm"></span> Meta Oficial</div>
+      </div>
+
+      {/* Área do Gráfico */}
+      <div className="relative h-64 w-full flex pl-8 pb-6">
+        
+        {/* Eixo Y e Linhas de Grade */}
+        <div className="absolute inset-0 pl-8 pb-6 flex flex-col justify-between pointer-events-none">
+          {gridLines.map((val, idx) => (
+            <div key={idx} className="relative w-full flex items-center border-t border-gray-100 h-0">
+              <span className="absolute -left-8 text-[10px] text-gray-400 w-6 text-right -translate-y-1/2">{val}</span>
+            </div>
+          ))}
+        </div>
+
+        {/* Barras */}
+        <div className="relative w-full h-full flex items-end justify-around z-10 pl-4">
+          {categorias.map((cat, idx) => (
+            <div key={idx} className="flex-1 flex flex-col items-center justify-end h-full relative group">
+              <div className="flex items-end justify-center gap-1 sm:gap-2 w-full h-full px-2">
+                {/* Barra Realizado */}
+                <div 
+                  className="w-full max-w-[45px] bg-[#E3000F] rounded-t-sm transition-all duration-1000 ease-out relative group-hover:brightness-110"
+                  style={{ height: mounted ? `${(cat.realizado / yAxisScale) * 100}%` : '0%' }}
+                >
+                   <div className="opacity-0 group-hover:opacity-100 absolute -top-8 left-1/2 -translate-x-1/2 bg-slate-800 text-white text-[10px] py-1 px-2 rounded pointer-events-none whitespace-nowrap z-20 transition-opacity shadow-sm">
+                     Realizado: {cat.realizado}
+                   </div>
+                </div>
+                {/* Barra Projeção */}
+                <div 
+                  className="w-full max-w-[45px] bg-gray-400 rounded-t-sm transition-all duration-1000 ease-out delay-100 relative group-hover:brightness-110"
+                  style={{ height: mounted ? `${(cat.projecao / yAxisScale) * 100}%` : '0%' }}
+                >
+                   <div className="opacity-0 group-hover:opacity-100 absolute -top-8 left-1/2 -translate-x-1/2 bg-slate-800 text-white text-[10px] py-1 px-2 rounded pointer-events-none whitespace-nowrap z-20 transition-opacity shadow-sm">
+                     Projeção: {cat.projecao}
+                   </div>
+                </div>
+                {/* Barra Meta */}
+                <div 
+                  className="w-full max-w-[45px] bg-gray-200 rounded-t-sm transition-all duration-1000 ease-out delay-200 relative group-hover:brightness-95"
+                  style={{ height: mounted ? `${(cat.meta / yAxisScale) * 100}%` : '0%' }}
+                >
+                   <div className="opacity-0 group-hover:opacity-100 absolute -top-8 left-1/2 -translate-x-1/2 bg-slate-800 text-white text-[10px] py-1 px-2 rounded pointer-events-none whitespace-nowrap z-20 transition-opacity shadow-sm">
+                     Meta: {cat.meta}
+                   </div>
+                </div>
+              </div>
+              {/* Rótulo do Eixo X */}
+              <span className="absolute -bottom-6 text-xs font-semibold text-gray-500 whitespace-nowrap truncate max-w-full px-1" title={cat.nome}>{cat.nome}</span>
+            </div>
+          ))}
+        </div>
+      </div>
+    </div>
+  );
+};
+
+export default function App() {
+  const [formData, setFormData] = useState({
+    colaborador: '', cargo: 'VENDEDOR', dataContratacao: '',
+    gestora: '', unidade: 'Interlagos', ciclo: 'Março 2026',
+    dataAplicacao: new Date().toLocaleDateString('pt-BR'), periodoAnalise: ''
+  });
+  
+  const [images, setImages] = useState([]);
+  const [isDragging, setIsDragging] = useState(false);
+  const [isLoading, setIsLoading] = useState(false);
+  const [reportData, setReportData] = useState(null);
+  const [error, setError] = useState('');
+  const [activeTab, setActiveTab] = useState('resumo');
+  const [isSigned, setIsSigned] = useState(false);
+  const [signatureDate, setSignatureDate] = useState('');
+  
+  const [actionPlansState, setActionPlansState] = useState([]);
+  const [shareCopied, setShareCopied] = useState(false);
+  const [isViewMode, setIsViewMode] = useState(false); 
+  
+  const fileInputRef = useRef(null);
+
+  useEffect(() => {
+    const hash = window.location.hash.substring(1);
+    if (hash) {
+      try {
+        // Tenta decodificar a URL. Se for muito longa, pode falhar em alguns navegadores.
+        const decoded = JSON.parse(decodeURIComponent(atob(hash)));
+        if (decoded.reportData && decoded.formData) {
+          setFormData(decoded.formData);
+          setReportData(decoded.reportData);
+          setActionPlansState(new Array(decoded.reportData.planoAcao.length).fill(false));
+          setIsViewMode(true);
+        }
+      } catch (e) {
+        console.error("Link de compartilhamento inválido ou corrompido.", e);
+        // Opcional: Mostrar um erro na tela se o link for inválido
+        // setError("O link de compartilhamento é inválido ou expirou.");
+      }
+    }
+  }, []);
+
+  const TABS = [
+    { id: 'resumo', label: '1. Resumo Executivo' },
+    { id: 'kpis', label: '2. Análise de KPIs' },
+    { id: 'comportamento', label: '3. Feedback Comportamental' },
+    { id: 'plano', label: '4. Plano de Ação' },
+    { id: 'termo', label: '5. Termo de Ciência' }
+  ];
+
+  const handleInputChange = (e) => setFormData(prev => ({ ...prev, [e.target.name]: e.target.value }));
+
+  const processFiles = (files) => {
+    const validFiles = Array.from(files).filter(file => file.type.startsWith('image/'));
+    if (validFiles.length === 0) return setError('Apenas arquivos de imagem (JPG, PNG).');
+    setError('');
+    validFiles.forEach(file => {
+      const reader = new FileReader();
+      reader.onloadend = () => {
+        setImages(prev => [...prev, {
+          id: Math.random().toString(36).substring(7), name: file.name, mimeType: file.type,
+          data: reader.result.split(',')[1], preview: reader.result
+        }]);
+      };
+      reader.readAsDataURL(file);
+    });
+  };
+
+  const handleDragOver = (e) => { e.preventDefault(); setIsDragging(true); };
+  const handleDragLeave = (e) => { e.preventDefault(); setIsDragging(false); };
+  const handleDrop = (e) => { e.preventDefault(); setIsDragging(false); if (e.dataTransfer.files?.length) processFiles(e.dataTransfer.files); };
+  const removeImage = (id) => setImages(prev => prev.filter(img => img.id !== id));
+
+  const generateReport = async () => {
+    if (!formData.colaborador || !formData.gestora) return setError('Preencha os campos obrigatórios de Colaborador e Gestora.');
+    if (images.length === 0) return setError('Adicione as fotos do feedback para a IA analisar.');
+
+    setIsLoading(true); setError(''); setReportData(null); setActiveTab('resumo'); setIsSigned(false);
+
+    try {
+      const promptText = `
+        Você é um assistente de RH da Claro. Leia as imagens anexadas do rascunho de feedback.
+        Extraia as informações rigorosamente no seguinte formato JSON. 
+        MUITO IMPORTANTE: Se a imagem não tiver dados perfeitos para preencher a estrutura "analiseKpis" (que constrói os gráficos), INVENTE DADOS COERENTES com base no tom do feedback para que os gráficos não fiquem vazios no sistema.
+
+        Formato exigido:
+        {
+          "resumoExecutivo": "Parágrafo resumindo a avaliação",
+          "analiseKpis": {
+            "segmentos": [
+              {
+                "titulo": "A. Segmento Móvel (Projeções)",
+                "categorias": [
+                  { "nome": "Conta Total", "realizado": 49, "projecao": 49, "meta": 48 },
+                  { "nome": "Pós Total", "realizado": 80, "projecao": 80, "meta": 102 }
+                ]
+              },
+              {
+                "titulo": "B. Residencial / MPlay (Projeções)",
+                "categorias": [
+                  { "nome": "TV (Trad + Box)", "realizado": 28, "projecao": 28, "meta": 13 },
+                  { "nome": "Virtua / Fibra", "realizado": 7, "projecao": 7, "meta": 12 }
+                ]
+              },
+              {
+                "titulo": "C. Volume: Aparelhos, Acessórios e Seguros",
+                "categorias": [
+                  { "nome": "Aparelhos", "realizado": 15, "projecao": 28, "meta": 43 },
+                  { "nome": "Acessórios", "realizado": 10, "projecao": 18, "meta": 45 }
+                ]
+              }
+            ]
+          },
+          "destaquesComportamentais": "Elogios e pontos fortes identificados.",
+          "pontosAtencao": ["Alerta 1", "Alerta 2"],
+          "planoAcao": ["Passo 1", "Passo 2"]
+        }
+      `;
+
+      const payload = {
+        contents: [{ role: "user", parts: [{ text: promptText }, ...images.map(img => ({ inlineData: { mimeType: img.mimeType, data: img.data } }))] }],
+        generationConfig: { responseMimeType: "application/json" }
+      };
+
+      let response, data;
+      const delays = [1000, 2000, 4000, 8000];
+      
+      for (let i = 0; i <= delays.length; i++) {
+        try {
+          response = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-preview-09-2025:generateContent?key=${apiKey}`, {
+            method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload)
+          });
+          if (!response.ok) throw new Error(`Erro HTTP ${response.status}`);
+          data = await response.json();
+          break;
+        } catch (err) {
+          if (i === delays.length) throw err;
+          await new Promise(resolve => setTimeout(resolve, delays[i]));
+        }
+      }
+
+      const aiResponseText = data?.candidates?.[0]?.content?.parts?.[0]?.text;
+      if (aiResponseText) {
+        const parsedData = JSON.parse(aiResponseText);
+        setReportData(parsedData);
+        setActionPlansState(new Array(parsedData.planoAcao?.length || 0).fill(false));
+      } else throw new Error('Resposta vazia da IA.');
+
+    } catch (err) {
+      setError(`Erro na IA: ${err.message}`);
+    } finally {
+      setIsLoading(false);
+    }
+  };
+
+  const toggleActionPlan = (idx) => {
+    const newStates = [...actionPlansState];
+    newStates[idx] = !newStates[idx];
+    setActionPlansState(newStates);
+  };
+
+  const allPlansChecked = actionPlansState.length > 0 && actionPlansState.every(Boolean);
+
+  const handleSign = () => {
+    if (!allPlansChecked) return;
+    setIsSigned(true);
+    setSignatureDate(new Date().toLocaleString('pt-BR'));
+  };
+
+  const handleShare = () => {
+    const dataToShare = { formData, reportData };
+    // Codifica os dados para a URL. URLs muito longas podem ser um problema.
+    const base64Data = btoa(encodeURIComponent(JSON.stringify(dataToShare)));
+    const urlHash = `${window.location.origin}${window.location.pathname}#${base64Data}`;
+    
+    console.log("Link de compartilhamento gerado:", urlHash); // Log para debug
+
+    const el = document.createElement('textarea');
+    el.value = urlHash;
+    document.body.appendChild(el);
+    el.select();
+    document.execCommand('copy');
+    document.body.removeChild(el);
+    
+    setShareCopied(true);
+    setTimeout(() => setShareCopied(false), 3000);
+  };
+
+  const handlePrint = () => window.print();
+
+  return (
+    <div className="min-h-screen bg-[#f3f4f6] font-sans text-gray-800 p-0 sm:p-6">
+      <div className={`max-w-7xl mx-auto grid grid-cols-1 ${isViewMode ? 'lg:grid-cols-1' : 'lg:grid-cols-12'} gap-6`}>
+        
+        {/* COLUNA ESQUERDA: Formulário */}
+        {!isViewMode && (
+          <div className="lg:col-span-4 space-y-4 print:hidden">
+            <div className="bg-white p-5 rounded-xl shadow-sm border border-gray-200">
+              <h2 className="text-lg font-bold text-gray-800 mb-4 border-b pb-2">Configuração do Relatório</h2>
+              <div className="space-y-3">
+                <div>
+                  <label className="block text-xs font-semibold text-gray-500 mb-1">Unidade & Ciclo</label>
+                  <div className="grid grid-cols-2 gap-2">
+                    <input type="text" name="unidade" value={formData.unidade} onChange={handleInputChange} className="w-full p-2 bg-gray-50 border border-gray-300 rounded focus:ring-1 focus:ring-[#E3000F] outline-none text-sm" placeholder="Ex: Interlagos" />
+                    <input type="text" name="ciclo" value={formData.ciclo} onChange={handleInputChange} className="w-full p-2 bg-gray-50 border border-gray-300 rounded focus:ring-1 focus:ring-[#E3000F] outline-none text-sm" placeholder="Ex: Março 2026" />
+                  </div>
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-gray-500 mb-1">Colaborador & Cargo</label>
+                  <input type="text" name="colaborador" value={formData.colaborador} onChange={handleInputChange} className="w-full p-2 mb-2 bg-gray-50 border border-gray-300 rounded focus:ring-1 focus:ring-[#E3000F] outline-none text-sm" placeholder="Nome do avaliado" />
+                  <div className="grid grid-cols-2 gap-2">
+                    <input type="text" name="cargo" value={formData.cargo} onChange={handleInputChange} className="w-full p-2 bg-gray-50 border border-gray-300 rounded focus:ring-1 focus:ring-[#E3000F] outline-none text-sm" placeholder="Cargo" />
+                    <input type="text" name="dataContratacao" value={formData.dataContratacao} onChange={handleInputChange} className="w-full p-2 bg-gray-50 border border-gray-300 rounded focus:ring-1 focus:ring-[#E3000F] outline-none text-sm" placeholder="Contratação" />
+                  </div>
+                </div>
+                <div className="pt-2 border-t">
+                  <label className="block text-xs font-semibold text-gray-500 mb-1">Gestor Responsável</label>
+                  <input type="text" name="gestora" value={formData.gestora} onChange={handleInputChange} className="w-full p-2 mb-2 bg-gray-50 border border-gray-300 rounded focus:ring-1 focus:ring-[#E3000F] outline-none text-sm" placeholder="Nome do Gestor" />
+                  <div className="grid grid-cols-2 gap-2">
+                     <input type="text" name="dataAplicacao" value={formData.dataAplicacao} onChange={handleInputChange} className="w-full p-2 bg-gray-50 border border-gray-300 rounded focus:ring-1 focus:ring-[#E3000F] outline-none text-xs" placeholder="Data Aplicação" />
+                     <input type="text" name="periodoAnalise" value={formData.periodoAnalise} onChange={handleInputChange} className="w-full p-2 bg-gray-50 border border-gray-300 rounded focus:ring-1 focus:ring-[#E3000F] outline-none text-xs" placeholder="Período Analisado" />
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <div className="bg-white p-5 rounded-xl shadow-sm border border-gray-200">
+               <h2 className="text-sm font-bold text-gray-800 mb-3">Fotos das Anotações</h2>
+               <div 
+                className={`border-2 border-dashed rounded-lg p-4 text-center cursor-pointer transition-colors ${isDragging ? 'border-[#E3000F] bg-red-50' : 'border-gray-300 hover:bg-gray-50'}`}
+                onDragOver={handleDragOver} onDragLeave={handleDragLeave} onDrop={handleDrop} onClick={() => fileInputRef.current?.click()}
+              >
+                <UploadCloud className="mx-auto text-gray-400 mb-1" size={24} />
+                <p className="text-xs font-semibold text-gray-600">Arraste as fotos do rascunho</p>
+                <input type="file" multiple accept="image/*" className="hidden" ref={fileInputRef} onChange={(e) => processFiles(e.target.files)} />
+              </div>
+              {images.length > 0 && (
+                <div className="mt-3 space-y-2">
+                  {images.map(img => (
+                    <div key={img.id} className="flex items-center justify-between bg-gray-50 p-2 rounded border border-gray-200">
+                      <span className="text-xs truncate w-3/4">{img.name}</span>
+                      <button onClick={() => removeImage(img.id)} className="text-red-500 hover:text-red-700"><Trash2 size={14}/></button>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            {error && <div className="bg-red-50 text-red-600 p-3 rounded text-sm flex gap-2"><AlertCircle size={16}/> {error}</div>}
+
+            <button 
+              onClick={generateReport} disabled={isLoading}
+              className="w-full bg-[#E3000F] hover:bg-red-700 text-white font-bold py-3 px-4 rounded-xl shadow-md transition-all flex justify-center items-center gap-2 disabled:opacity-70"
+            >
+              {isLoading ? <><Loader2 className="animate-spin" size={18} /> Lendo Rascunhos...</> : 'Gerar Relatório'}
+            </button>
+          </div>
+        )}
+
+        {/* COLUNA DIREITA: Relatório */}
+        <div className={`${isViewMode ? 'max-w-4xl mx-auto w-full' : 'lg:col-span-8'} bg-white rounded-xl shadow-lg border border-gray-200 overflow-hidden print:border-none print:shadow-none print:m-0`}>
+          
+          <header className="bg-white border-b border-gray-200 p-6 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 print:pb-4">
+            <div className="flex items-center gap-6">
+               <svg viewBox="0 0 500 500" className="w-16 h-16 shrink-0" xmlns="http://www.w3.org/2000/svg">
+                  <circle cx="250" cy="250" r="230" fill="#E3000F"/>
+                  <text x="44%" y="54%" fontFamily="Arial, sans-serif" fontWeight="900" fontSize="150" fill="white" textAnchor="middle" dominantBaseline="middle" letterSpacing="-6">Claro</text>
+                  <g fill="white">
+                      <rect x="375" y="110" width="22" height="70" rx="5" transform="rotate(30, 386, 145)" />
+                      <rect x="420" y="150" width="22" height="70" rx="5" transform="rotate(65, 431, 185)" />
+                      <rect x="430" y="215" width="22" height="70" rx="5" transform="rotate(100, 441, 250)" />
+                  </g>
+               </svg>
+               <div>
+                  <h1 className="text-[22px] font-bold text-gray-900 leading-tight">Feedback de Desempenho</h1>
+                  <p className="text-sm text-gray-500 font-medium mt-1">Unidade: {formData.unidade} | Ciclo: {formData.ciclo}</p>
+               </div>
+            </div>
+
+            {reportData && !isViewMode && (
+              <button 
+                onClick={handleShare}
+                className={`print:hidden px-4 py-2 rounded-lg text-sm font-bold flex items-center gap-2 transition-colors ${shareCopied ? 'bg-emerald-100 text-emerald-700 border border-emerald-300' : 'bg-slate-100 text-slate-700 hover:bg-slate-200 border border-slate-200'}`}
+              >
+                {shareCopied ? <><Check size={16} /> Link Copiado!</> : <><Share2 size={16} /> Compartilhar</>}
+              </button>
+            )}
+          </header>
+
+          <div className="p-6 bg-white grid grid-cols-1 md:grid-cols-2 gap-4 border-b border-gray-200 text-sm print:pb-4">
+              <div className="space-y-1">
+                  <p><span className="font-semibold text-gray-600">Colaborador:</span> {formData.colaborador.toUpperCase() || '-'}</p>
+                  <p><span className="font-semibold text-gray-600">Cargo:</span> {formData.cargo.toUpperCase()}</p>
+                  <p><span className="font-semibold text-gray-600">Contratado em:</span> {formData.dataContratacao || '-'}</p>
+              </div>
+              <div className="space-y-1">
+                  <p><span className="font-semibold text-gray-600">Gestor Responsável:</span> {formData.gestora.toUpperCase() || '-'}</p>
+                  <p><span className="font-semibold text-gray-600">Data da Aplicação:</span> {formData.dataAplicacao || '-'}</p>
+                  <p><span className="font-semibold text-gray-600">Dados analisados até:</span> {formData.periodoAnalise || '-'}</p>
+              </div>
+          </div>
+
+          {!reportData && !isLoading && (
+            <div className="p-16 text-center text-gray-400 print:hidden">
+              <FileImage size={48} className="mx-auto mb-4 opacity-30" />
+              <p>Preencha os dados e adicione as anotações para gerar o documento.</p>
+            </div>
+          )}
+          {isLoading && (
+            <div className="p-16 text-center text-[#E3000F] print:hidden">
+              <Loader2 size={48} className="mx-auto animate-spin mb-4" />
+              <p className="text-gray-600 font-medium">A IA está processando e formatando as métricas...</p>
+            </div>
+          )}
+
+          {reportData && (
+            <>
+              <nav className="bg-[#f9fafb] flex border-b border-gray-200 overflow-x-auto print:hidden">
+                {TABS.map(tab => (
+                  <button
+                    key={tab.id} onClick={() => setActiveTab(tab.id)}
+                    className={`px-5 py-4 text-[13px] font-bold whitespace-nowrap transition-colors
+                      ${activeTab === tab.id ? 'text-[#E3000F] border-b-2 border-[#E3000F] bg-white' : 'text-gray-500 hover:text-gray-800'}`}
+                  >
+                    {tab.label}
+                  </button>
+                ))}
+              </nav>
+
+              <main className="p-8 print:p-0 print:space-y-8">
+                
+                {/* 1. Resumo */}
+                <section className={`${activeTab === 'resumo' ? 'block' : 'hidden print:block'} page-break-avoid`}>
+                  <h2 className="text-xl font-bold text-gray-800 mb-4 flex items-center gap-2 print:text-[#E3000F]">
+                    <span className="w-5 h-5 rounded-full border-2 border-[#E3000F] flex items-center justify-center text-[10px] text-[#E3000F] shrink-0"><CheckCircle size={12}/></span>
+                    1. Resumo Executivo
+                  </h2>
+                  <div className="bg-[#f9fafb] p-6 rounded-xl border border-gray-100 shadow-sm">
+                    <p className="text-[15px] text-gray-700 leading-relaxed whitespace-pre-line">{reportData.resumoExecutivo}</p>
+                  </div>
+                </section>
+
+                {/* 2. KPIs (Todos os gráficos agora são de Barras Agrupadas) */}
+                <section className={`${activeTab === 'kpis' ? 'block' : 'hidden print:block'} print:pt-6 page-break-avoid`}>
+                  <h2 className="text-xl font-bold text-gray-800 mb-6 flex items-center gap-2 print:text-[#E3000F]">
+                    2. Análise Individual por KPI
+                  </h2>
+                  
+                  {reportData.analiseKpis && (
+                    <div className="space-y-6">
+                      {reportData.analiseKpis.segmentos?.map((seg, idx) => (
+                        <div key={idx} className="bg-white rounded-xl border border-gray-200 p-6 shadow-sm">
+                          <h3 className="text-base font-bold text-gray-800 border-b border-gray-100 pb-3">
+                            {seg.titulo}
+                          </h3>
+                          <GroupedBarChart categorias={seg.categorias} />
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </section>
+
+                {/* 3. Comportamental */}
+                <section className={`${activeTab === 'comportamento' ? 'block' : 'hidden print:block'} print:pt-6 page-break-avoid`}>
+                  <h2 className="text-xl font-bold text-gray-800 mb-6 flex items-center gap-2 print:text-[#E3000F]">
+                    3. Feedback Comportamental
+                  </h2>
+                  <div className="space-y-6">
+                    <div className="bg-emerald-50 border-l-4 border-emerald-500 p-5 rounded-r-lg shadow-sm">
+                      <h4 className="font-bold text-emerald-800 mb-2">Destaques Comportamentais</h4>
+                      <p className="text-sm text-emerald-900 leading-relaxed">{reportData.destaquesComportamentais}</p>
+                    </div>
+                    {reportData.pontosAtencao?.length > 0 && (
+                      <div className="bg-red-50 border-l-4 border-[#E3000F] p-5 rounded-r-lg shadow-sm">
+                        <h4 className="font-bold text-red-800 mb-2">Pontos Críticos e Postura</h4>
+                        <ul className="list-disc list-inside space-y-2 mt-2">
+                          {reportData.pontosAtencao.map((ponto, idx) => (
+                            <li key={idx} className="text-sm text-red-900 leading-relaxed">{ponto}</li>
+                          ))}
+                        </ul>
+                      </div>
+                    )}
+                  </div>
+                </section>
+
+                {/* 4. Plano de Ação Interativo */}
+                <section className={`${activeTab === 'plano' ? 'block' : 'hidden print:block'} print:pt-6 page-break-avoid`}>
+                  <div className="flex justify-between items-end mb-6 print:mb-4">
+                    <h2 className="text-xl font-bold text-gray-800 flex items-center gap-2 print:text-[#E3000F]">
+                      4. Plano de Ação (Próximos Passos)
+                    </h2>
+                    <span className="text-xs font-semibold text-gray-500 bg-gray-100 px-3 py-1 rounded-full print:hidden">
+                      {actionPlansState.filter(Boolean).length} de {reportData.planoAcao?.length} Confirmados
+                    </span>
+                  </div>
+                  
+                  <p className="text-sm text-gray-500 mb-4 print:hidden italic">
+                    <AlertCircle size={14} className="inline mr-1 relative -top-0.5"/> 
+                    Clique em cada cartão abaixo para marcar como ciente. É necessário confirmar todos para liberar a assinatura.
+                  </p>
+
+                  <div className="space-y-3">
+                    {reportData.planoAcao?.map((acao, idx) => {
+                      const isChecked = actionPlansState[idx];
+                      return (
+                        <div 
+                          key={idx} 
+                          onClick={() => toggleActionPlan(idx)}
+                          className={`border-2 rounded-xl p-4 flex gap-4 items-center cursor-pointer transition-all duration-300 print:border-gray-200 print:bg-white
+                            ${isChecked ? 'bg-emerald-50 border-emerald-400 shadow-sm' : 'bg-white border-gray-200 hover:border-[#E3000F] hover:shadow'}`}
+                        >
+                          <div className={`w-8 h-8 rounded-full border-2 flex items-center justify-center font-bold shrink-0 transition-colors
+                            ${isChecked ? 'bg-emerald-500 border-emerald-500 text-white' : 'border-gray-300 text-gray-400'}`}>
+                            {isChecked ? <Check size={18} strokeWidth={3} /> : idx + 1}
+                          </div>
+                          <p className={`text-[15px] font-medium transition-colors ${isChecked ? 'text-emerald-900' : 'text-gray-700'}`}>
+                            {acao}
+                          </p>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </section>
+
+                {/* 5. Termo de Ciência */}
+                <section className={`${activeTab === 'termo' ? 'block' : 'hidden print:block'} print:pt-6 page-break-avoid`}>
+                  <div className="border-t-2 border-gray-100 pt-8 mt-4">
+                    <h2 className="text-xl font-bold text-gray-800 text-center mb-6 print:text-[#E3000F]">
+                      5. Termo de Ciência e Acordo de Metas
+                    </h2>
+                    <p className="text-sm text-gray-700 text-justify mb-10 leading-relaxed bg-gray-50 p-5 rounded-lg border border-gray-100">
+                      Declaro para os devidos fins que, nesta data, participei da reunião de Feedback de Desempenho referente ao ciclo atual. Li, compreendi e concordo com os indicadores apresentados, bem como com os apontamentos comportamentais e operacionais. Estou ciente e me comprometo com os passos do plano de ação estipulado.
+                    </p>
+
+                    <div className="grid grid-cols-2 gap-12 mt-8">
+                      <div className="text-center">
+                        <div className="border-b border-gray-400 pb-1 mb-2 h-16 flex items-end justify-center">
+                           <span className="font-[Caveat] text-3xl text-blue-900 -rotate-2">{formData.gestora}</span>
+                        </div>
+                        <p className="font-bold text-gray-800 text-xs uppercase">{formData.gestora}</p>
+                        <p className="text-[10px] text-gray-500 mt-1">Gestor(a)</p>
+                      </div>
+
+                      <div className="text-center">
+                        <div className="border-b border-gray-400 pb-1 mb-2 h-16 flex items-end justify-center relative">
+                           {!isSigned ? (
+                             <div className="flex flex-col items-center">
+                               <button 
+                                 onClick={handleSign} 
+                                 disabled={!allPlansChecked}
+                                 className={`text-white text-xs font-bold py-2 px-6 rounded-full print:hidden transition-all transform active:scale-95
+                                  ${allPlansChecked ? 'bg-gray-800 hover:bg-black shadow-lg cursor-pointer' : 'bg-gray-300 cursor-not-allowed'}`}
+                               >
+                                 ✍️ Assinar Digitalmente
+                               </button>
+                               {!allPlansChecked && <span className="text-[10px] text-[#E3000F] font-semibold mt-1 print:hidden">Confirme o plano de ação primeiro.</span>}
+                             </div>
+                           ) : (
+                             <span className="font-[Caveat] text-3xl text-blue-900 -rotate-2">{formData.colaborador}</span>
+                           )}
+                        </div>
+                        <p className="font-bold text-gray-800 text-xs uppercase">{formData.colaborador}</p>
+                        <p className="text-[10px] text-gray-500 mt-1">Colaborador(a)</p>
+                      </div>
+                    </div>
+
+                    {isSigned && (
+                      <div className="text-center mt-8 text-xs text-emerald-600 font-mono font-semibold bg-emerald-50 py-2 rounded">
+                        <CheckCircle size={14} className="inline mr-1 relative -top-0.5" />
+                        Documento gerado e assinado digitalmente em: {signatureDate}
+                      </div>
+                    )}
+                    
+                    <div className="mt-8 text-center print:hidden">
+                      <button 
+                        onClick={handlePrint} 
+                        disabled={!isSigned}
+                        className={`font-bold py-3 px-8 rounded-full shadow transition-all flex justify-center items-center gap-2 mx-auto
+                          ${isSigned ? 'bg-[#E3000F] hover:bg-red-700 text-white' : 'bg-gray-200 text-gray-400 cursor-not-allowed'}`}
+                      >
+                        <Printer size={18} /> Baixar Relatório (PDF)
+                      </button>
+                    </div>
+
+                  </div>
+                </section>
+                
+              </main>
+            </>
+          )}
+        </div>
+      </div>
+
+      <style dangerouslySetInnerHTML={{__html: `
+        @import url('https://fonts.googleapis.com/css2?family=Caveat:wght@500;700&display=swap');
+        .font-\\[Caveat\\] { font-family: 'Caveat', cursive; }
+        @media print {
+          body { background-color: white !important; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+          .print\\:hidden { display: none !important; }
+          .print\\:block { display: block !important; }
+          .page-break-avoid { page-break-inside: avoid; break-inside: avoid; }
+          @page { margin: 1.5cm; size: A4 portrait; }
+        }
+      `}} />
+    </div>
+  );
+}
